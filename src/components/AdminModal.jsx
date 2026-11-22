@@ -1,9 +1,10 @@
 import React, { useState, useMemo } from 'react';
 import { supabase } from '../lib/supabase';
-import { Lock, X, AlertCircle, Loader2, Upload, Trash2, Book, MessageCircle } from 'lucide-react';
+import { Lock, X, AlertCircle, Loader2, Upload, Trash2, Book, MessageCircle, Copy, Check } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { useSiswi } from '../contexts/SiswiContext';
 import { TAHUN_AJARANS } from '../lib/years';
+import { AKHLAQ_MAPEL, isAkhlaqMapel, normalizeAkhlaqValue } from '../lib/akhlaq';
 
 export default function AdminModal({ showAdminModal, closeAdminModal, fetchData, uniqueMapels, onOpenWhatsAppShare }) {
   const { 
@@ -35,6 +36,16 @@ export default function AdminModal({ showAdminModal, closeAdminModal, fetchData,
 
   // State for Managing Dynamic Mapels
   const [newMapelName, setNewMapelName] = useState('');
+
+  // States for Copy & Paste Nilai (Qobla Maulud -> Ba'da Maulud per Kelas/Bagian)
+  const [copyMapel, setCopyMapel] = useState("Imla'");
+  const [copyKategori, setCopyKategori] = useState('Tamrin');
+  const [selectedCopyBagians, setSelectedCopyBagians] = useState([]);
+
+  const availableCopyMapels = useMemo(() => {
+    const set = new Set(["Imla'", ...(mapels || []), ...(uniqueMapels || [])]);
+    return Array.from(set);
+  }, [mapels, uniqueMapels]);
 
   const filteredSiswisForDelete = useMemo(() => {
     if (!siswiSearchQuery.trim()) return [];
@@ -85,6 +96,7 @@ export default function AdminModal({ showAdminModal, closeAdminModal, fetchData,
     setDelTargetKategori('SEMUA');
     setNewMapelName('');
     setSiswiSearchQuery('');
+    setSelectedCopyBagians([]);
     // Previously the admin modal signed the user out on close, which caused unexpected logouts.
     // This behavior is removed to keep the session active after closing the admin panel.
     // if (wasUnlocked) {
@@ -434,22 +446,29 @@ export default function AdminModal({ showAdminModal, closeAdminModal, fetchData,
 
             let score = null;
             let notes = null;
+            const trimmedKey = subjKey.trim();
+            const isAkhlaq = isAkhlaqMapel(trimmedKey);
 
-            // Normalize comma decimal separator to dot for string values
-            let valStr = String(rawValue).replace(',', '.').trim();
-            const parsedNum = Number(valStr);
-
-            if (!isNaN(parsedNum) && valStr !== '') {
-              score = parsedNum;
-            } else {
+            if (isAkhlaq) {
               score = -1;
-              notes = String(rawValue).trim();
+              notes = normalizeAkhlaqValue(rawValue);
+            } else {
+              // Normalize comma decimal separator to dot for string values
+              let valStr = String(rawValue).replace(',', '.').trim();
+              const parsedNum = Number(valStr);
+
+              if (!isNaN(parsedNum) && valStr !== '') {
+                score = parsedNum;
+              } else {
+                score = -1;
+                notes = String(rawValue).trim();
+              }
             }
 
             upsertPayload.push({
               nis: rNis,
               nama_siswi: rName || 'Siswi',
-              mata_pelajaran: subjKey.trim(),
+              mata_pelajaran: isAkhlaq ? AKHLAQ_MAPEL : trimmedKey,
               periode: globalPeriode,
               tahun_ajaran: globalTahunAjaran,
               kategori: 'Ujian',
@@ -635,6 +654,122 @@ export default function AdminModal({ showAdminModal, closeAdminModal, fetchData,
     reader.readAsBinaryString(file);
   };
 
+  const toggleCopyBagian = (bagian) => {
+    setSelectedCopyBagians(prev =>
+      prev.includes(bagian) ? prev.filter(b => b !== bagian) : [...prev, bagian]
+    );
+  };
+
+  const handleCopyQoblaToBada = async () => {
+    if (!copyMapel) {
+      setAdminError('Pilih mata pelajaran yang ingin disalin terlebih dahulu!');
+      return;
+    }
+    if (selectedCopyBagians.length === 0) {
+      setAdminError('Pilih minimal 1 Kelas / Bagian yang akan disalin nilainya!');
+      return;
+    }
+
+    const targetSiswis = (siswiList || []).filter(s => selectedCopyBagians.includes(s.bagian));
+    const targetNisList = targetSiswis.map(s => s.nis);
+
+    if (targetNisList.length === 0) {
+      setAdminError('Tidak ada siswi yang terdaftar pada kelas/bagian yang dipilih!');
+      return;
+    }
+
+    const kategoriLabel = copyKategori === 'SEMUA' ? 'Tamrin & Ujian' : copyKategori;
+    const confirmRes = await window.Swal.fire({
+      title: 'Salin & Paste Nilai?',
+      html: `Salin nilai <b>${copyMapel}</b> (${kategoriLabel}) dari <b>Qobla Maulud</b> dan paste ke <b>Ba'da Maulud</b> (${globalTahunAjaran})?<br/><br/><b>Kelas Terpilih (${selectedCopyBagians.length}):</b><br/>${selectedCopyBagians.join(', ')}`,
+      icon: 'question',
+      showCancelButton: true,
+      confirmButtonColor: '#2563eb',
+      cancelButtonColor: '#64748b',
+      confirmButtonText: 'Ya, Salin & Paste!',
+      cancelButtonText: 'Batal'
+    });
+
+    if (!confirmRes.isConfirmed) return;
+
+    setAdminLoading(true);
+    setAdminError('');
+
+    try {
+      let sourceRows = [];
+      const chunkSize = 500;
+
+      for (let i = 0; i < targetNisList.length; i += chunkSize) {
+        const chunk = targetNisList.slice(i, i + chunkSize);
+        let q = supabase
+          .from('nilai_tamrin')
+          .select('*')
+          .eq('tahun_ajaran', globalTahunAjaran)
+          .eq('periode', 'Qobla Maulud')
+          .eq('mata_pelajaran', copyMapel)
+          .in('nis', chunk);
+
+        if (copyKategori !== 'SEMUA') {
+          q = q.eq('kategori', copyKategori);
+        } else {
+          q = q.in('kategori', ['Tamrin', 'Ujian']);
+        }
+
+        const { data: chunkData, error: chunkErr } = await q;
+        if (chunkErr) throw new Error(chunkErr.message);
+        if (chunkData && chunkData.length > 0) {
+          sourceRows = sourceRows.concat(chunkData);
+        }
+      }
+
+      if (sourceRows.length === 0) {
+        throw new Error(
+          `Belum ada data nilai "${copyMapel}" (${kategoriLabel}) di periode Qobla Maulud untuk kelas: ${selectedCopyBagians.join(', ')}.`
+        );
+      }
+
+      const upsertPayload = sourceRows.map(row => ({
+        nis: row.nis,
+        nama_siswi: row.nama_siswi,
+        mata_pelajaran: row.mata_pelajaran,
+        periode: "Ba'da Maulud",
+        tahun_ajaran: row.tahun_ajaran,
+        kategori: row.kategori,
+        nilai: row.nilai,
+        catatan: row.catatan,
+        urutan: row.urutan
+      }));
+
+      const { error: upsertErr } = await supabase
+        .from('nilai_tamrin')
+        .upsert(upsertPayload, { onConflict: 'nis, mata_pelajaran, periode, tahun_ajaran, kategori' });
+
+      if (upsertErr) throw new Error('Gagal paste nilai ke Ba\'da Maulud: ' + upsertErr.message);
+
+      // Pastikan mapel tersebut juga terdaftar di mata_pelajaran Ba'da Maulud
+      if (!isAkhlaqMapel(copyMapel)) {
+        await supabase.from('mata_pelajaran').insert({
+          tahun_ajaran: globalTahunAjaran,
+          periode: "Ba'da Maulud",
+          nama_mapel: copyMapel
+        });
+      }
+
+      window.Swal.fire(
+        'Berhasil Disalin!',
+        `${upsertPayload.length} nilai "${copyMapel}" dari Qobla Maulud berhasil di-paste ke Ba'da Maulud untuk kelas: ${selectedCopyBagians.join(', ')}.`,
+        'success'
+      );
+
+      setSelectedCopyBagians([]);
+      fetchData();
+    } catch (err) {
+      setAdminError(err.message || 'Gagal menyalin nilai');
+    } finally {
+      setAdminLoading(false);
+    }
+  };
+
   const handleAddMapel = async () => {
     if (!newMapelName.trim()) return;
     setAdminLoading(true);
@@ -724,6 +859,118 @@ export default function AdminModal({ showAdminModal, closeAdminModal, fetchData,
               >
                 <MessageCircle className="w-4 h-4" /> Buka Rekap WA
               </button>
+            </div>
+
+            {/* Salin & Paste Nilai Qobla Maulud -> Ba'da Maulud per Kelas */}
+            <div className="bg-indigo-50/70 rounded-2xl p-4 border border-indigo-200 relative overflow-hidden shadow-sm">
+              {adminLoading && (
+                <div className="absolute inset-0 bg-white/80 flex items-center justify-center backdrop-blur-[1px] z-10">
+                  <Loader2 className="w-6 h-6 text-indigo-600 animate-spin" />
+                </div>
+              )}
+              <div className="flex items-center gap-2 mb-1.5">
+                <div className="w-7 h-7 rounded-xl bg-indigo-600 text-white flex items-center justify-center flex-shrink-0 shadow-sm">
+                  <Copy className="w-3.5 h-3.5" />
+                </div>
+                <div className="text-left">
+                  <h4 className="font-bold text-slate-800 text-sm leading-tight">Salin Nilai Qobla → Ba'da Maulud</h4>
+                  <p className="text-[10px] text-slate-500">Pilih pelajaran (misal Imla') & pilih kelas yang akan di-paste</p>
+                </div>
+              </div>
+
+              <div className="space-y-2.5 mt-3 text-left">
+                {/* Pilih Pelajaran & Kategori */}
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Pelajaran</label>
+                    <select
+                      value={copyMapel}
+                      onChange={e => setCopyMapel(e.target.value)}
+                      className="w-full bg-white border border-indigo-200 rounded-xl p-2 text-xs font-semibold text-slate-700 outline-none focus:border-indigo-500"
+                    >
+                      {availableCopyMapels.map(m => (
+                        <option key={m} value={m}>{m}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Kategori</label>
+                    <select
+                      value={copyKategori}
+                      onChange={e => setCopyKategori(e.target.value)}
+                      className="w-full bg-white border border-indigo-200 rounded-xl p-2 text-xs font-semibold text-slate-700 outline-none focus:border-indigo-500"
+                    >
+                      <option value="Tamrin">Tamrin</option>
+                      <option value="Ujian">Ujian</option>
+                      <option value="SEMUA">Tamrin & Ujian</option>
+                    </select>
+                  </div>
+                </div>
+
+                {/* Pilih Kelas / Bagian (Multi-select) */}
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="text-[10px] font-bold text-slate-500 uppercase">
+                      Pilih Kelas ({selectedCopyBagians.length}/{uniqueBagian.length} dipilih)
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedCopyBagians([...uniqueBagian])}
+                        className="text-[10px] font-bold text-indigo-600 hover:text-indigo-800"
+                      >
+                        Pilih Semua
+                      </button>
+                      {selectedCopyBagians.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedCopyBagians([])}
+                          className="text-[10px] font-bold text-slate-400 hover:text-slate-600"
+                        >
+                          Reset
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {uniqueBagian.length === 0 ? (
+                    <div className="text-[11px] text-slate-400 bg-white rounded-xl p-2.5 text-center border border-indigo-100">
+                      Belum ada daftar kelas untuk Tahun Ajaran {globalTahunAjaran}
+                    </div>
+                  ) : (
+                    <div className="max-h-32 overflow-y-auto bg-white border border-indigo-100 rounded-xl p-2 grid grid-cols-3 gap-1.5 custom-scrollbar">
+                      {uniqueBagian.map(bgn => {
+                        const isChecked = selectedCopyBagians.includes(bgn);
+                        return (
+                          <button
+                            key={bgn}
+                            type="button"
+                            onClick={() => toggleCopyBagian(bgn)}
+                            className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-all ${
+                              isChecked
+                                ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                                : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-indigo-300'
+                            }`}
+                          >
+                            <span className="truncate">{bgn}</span>
+                            {isChecked && <Check className="w-3 h-3 flex-shrink-0 ml-1" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={adminLoading || selectedCopyBagians.length === 0}
+                  onClick={handleCopyQoblaToBada}
+                  className="w-full bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 disabled:opacity-50 text-white font-bold text-xs py-2.5 px-4 rounded-xl shadow-md shadow-indigo-600/20 transition flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  Salin & Paste ke Ba'da Maulud ({selectedCopyBagians.length} Kelas)
+                </button>
+              </div>
             </div>
 
             {/* Master Siswi Upload */}

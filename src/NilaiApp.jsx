@@ -3,6 +3,7 @@ import { supabase } from './lib/supabase';
 import { Search, CalendarDays, BookOpen, AlertCircle, ChevronDown, GraduationCap, Building, Loader2, Printer, ArrowLeft, Award, FileText, X } from 'lucide-react';
 import { SiswiProvider, useSiswi } from './contexts/SiswiContext';
 import { TAHUN_AJARANS } from './lib/years';
+import { AKHLAQ_MAPEL, isAkhlaqMapel, isAkhlaqPredicate, normalizeAkhlaqValue } from './lib/akhlaq';
 import * as XLSX from 'xlsx';
 import { saveAs } from 'file-saver';
 import logoSrc from './assets/512 Logo.png';
@@ -19,7 +20,8 @@ const DEFAULT_MAPELS = [
   "Arba'in An-Nawawi",
   'Tijan Daroini',
   'Tuhfatul Atfal',
-  "Imla'"
+  "Imla'",
+  AKHLAQ_MAPEL
 ];
 
 function cn(...inputs) {
@@ -144,7 +146,11 @@ function NilaiAppContent() {
         .eq('tahun_ajaran', localTahunAjaran)
         .order('created_at', { ascending: true });
       if (!error && data && data.length > 0) {
-        setLocalMapels(data.map(d => d.nama_mapel));
+        const list = data.map(d => d.nama_mapel);
+        if (!list.some(isAkhlaqMapel)) {
+          list.push(AKHLAQ_MAPEL);
+        }
+        setLocalMapels(list);
       } else {
         setLocalMapels(DEFAULT_MAPELS);
       }
@@ -281,17 +287,21 @@ function NilaiAppContent() {
     let total = 0;
     let count = 0;
     const items = localMapels.map(mapel => {
-      const match = grades.find(g => g.mata_pelajaran === mapel);
+      const isAkhlaq = isAkhlaqMapel(mapel);
+      const match = grades.find(g =>
+        g.mata_pelajaran === mapel || (isAkhlaq && isAkhlaqMapel(g.mata_pelajaran))
+      );
       const score = match ? match.nilai : null;
       const notes = match ? match.catatan : null;
-      if (score !== null && score >= 0) {
+      if (!isAkhlaq && score !== null && score >= 0) {
         total += score;
         count++;
       }
       return {
         name: mapel,
         score: score,
-        notes: notes
+        notes: notes,
+        isAkhlaq
       };
     });
 
@@ -360,8 +370,12 @@ function NilaiAppContent() {
       selectedStudent?.nis || '',
       selectedStudent?.bagian || '',
       ...localMapels.map(mapel => {
-        const g = grades.find(item => item.mata_pelajaran === mapel);
-        return g ? g.nilai : '';
+        const isAkhlaq = isAkhlaqMapel(mapel);
+        const g = grades.find(item =>
+          item.mata_pelajaran === mapel || (isAkhlaq && isAkhlaqMapel(item.mata_pelajaran))
+        );
+        if (!g) return '';
+        return g.nilai < 0 ? (g.catatan || '') : g.nilai;
       }),
       localPeriode,
       localTahunAjaran,
@@ -598,14 +612,30 @@ function NilaiAppContent() {
                       </thead>
                       <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
                         {reportDetails.items.map((item, idx) => {
-                          const isAbsent = item.score !== null && item.score < 0;
+                          const normalizedNotes = normalizeAkhlaqValue(item.notes);
+                          const isAkhlaqVal = item.isAkhlaq && isAkhlaqPredicate(normalizedNotes);
+                          const isAbsent = !isAkhlaqVal && item.score !== null && item.score < 0;
                           const hasNoGrade = item.score === null;
                           return (
                             <tr key={item.name} className="hover:bg-slate-50/50 transition">
                               <td className="p-3 text-center text-slate-400">{idx + 1}</td>
                               <td className="p-3 font-semibold">{item.name}</td>
                               <td className="p-3 text-center">
-                                {isAbsent ? (
+                                {isAkhlaqVal ? (
+                                  <span
+                                    dir="rtl"
+                                    className={cn(
+                                      "px-2.5 py-0.5 border rounded-lg text-xs font-black tracking-wide inline-block",
+                                      normalizedNotes === 'جيد'
+                                        ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                        : normalizedNotes === 'متوسط'
+                                        ? "bg-amber-50 text-amber-700 border-amber-200"
+                                        : "bg-rose-50 text-rose-700 border-rose-200"
+                                    )}
+                                  >
+                                    {normalizedNotes}
+                                  </span>
+                                ) : isAbsent ? (
                                   <span className="px-2 py-0.5 bg-amber-50 text-amber-700 border border-amber-100 rounded text-[10px] font-bold">
                                     {item.notes || 'Tidak Hadir'}
                                   </span>

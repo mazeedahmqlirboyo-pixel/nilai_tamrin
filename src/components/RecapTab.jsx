@@ -9,6 +9,7 @@ import PremiumSelect from './PremiumSelect';
 import clsx from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import { TAHUN_AJARANS } from '../lib/years';
+import { AKHLAQ_OPTIONS, isAkhlaqMapel, isAkhlaqPredicate, normalizeAkhlaqValue } from '../lib/akhlaq';
 
 const PERIODES = ['Qobla Maulud', "Ba'da Maulud"];
 
@@ -226,7 +227,7 @@ export default function RecapTab() {
           groups[item.nis] = { nama_siswi: item.nama_siswi, details: [], total: 0, validCount: 0 };
         }
         groups[item.nis].details.push(item);
-        if (item.nilai >= 0) {
+        if (item.nilai >= 0 && !isAkhlaqMapel(item.mata_pelajaran)) {
           groups[item.nis].total += Number(item.nilai);
           groups[item.nis].validCount += 1;
         }
@@ -319,12 +320,39 @@ export default function RecapTab() {
   };
 
   const startEdit = (detail) => {
-    setEditingRow({ id: detail.id, value: detail.nilai < 0 ? '' : detail.nilai });
+    if (isAkhlaqMapel(detail.mata_pelajaran)) {
+      const normalized = normalizeAkhlaqValue(detail.catatan);
+      setEditingRow({
+        id: detail.id,
+        isAkhlaq: true,
+        value: isAkhlaqPredicate(normalized) ? normalized : 'جيد'
+      });
+    } else {
+      setEditingRow({ id: detail.id, isAkhlaq: false, value: detail.nilai < 0 ? '' : detail.nilai });
+    }
   };
 
   const handleUpdate = async (id) => {
     if (!editingRow || editingRow.value === '') return;
     setIsUpdating(true);
+
+    if (editingRow.isAkhlaq) {
+      const akhlaqVal = normalizeAkhlaqValue(editingRow.value);
+      const { error: updErr } = await supabase
+        .from('nilai_tamrin')
+        .update({ nilai: -1, catatan: akhlaqVal })
+        .eq('id', id);
+      setIsUpdating(false);
+      if (updErr) {
+        console.error(updErr);
+        window.Swal.fire('Gagal!', 'Gagal update nilai Akhlaq: ' + updErr.message, 'error');
+      } else {
+        setData(prev => prev.map(item => item.id === id ? { ...item, nilai: -1, catatan: akhlaqVal } : item));
+        setEditingRow(null);
+      }
+      return;
+    }
+
     const normalizedVal = String(editingRow.value).replace(',', '.');
     const { error: updErr } = await supabase
       .from('nilai_tamrin')
@@ -360,7 +388,7 @@ export default function RecapTab() {
       } else {
          nilaiByNis[item.nis][item.mata_pelajaran] = item.nilai < 0 ? (item.catatan || 'Tidak Hadir') : item.nilai;
       }
-      if (item.nilai >= 0) {
+      if (item.nilai >= 0 && !isAkhlaqMapel(item.mata_pelajaran)) {
         totalByNis[item.nis].total += Number(item.nilai);
         totalByNis[item.nis].count += 1;
       }
@@ -738,17 +766,33 @@ export default function RecapTab() {
                             <div className="flex items-center">
                               {isEditingThis ? (
                                 <div className="flex items-center gap-1.5 bg-white p-1 rounded-xl shadow-sm border border-blue-100">
-                                  <input 
-                                    type="number"
-                                    step="0.5"
-                                    min="0"
-                                    max="10"
-                                    disabled={isUpdating}
-                                    value={editingRow.value}
-                                    onChange={(e) => setEditingRow({ ...editingRow, value: e.target.value })}
-                                    className="w-14 text-center font-bold text-base py-1 px-1 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500"
-                                    autoFocus
-                                  />
+                                  {editingRow.isAkhlaq ? (
+                                    <select
+                                      disabled={isUpdating}
+                                      value={editingRow.value}
+                                      onChange={(e) => setEditingRow({ ...editingRow, value: e.target.value })}
+                                      className="text-center font-bold text-sm py-1 px-2 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500 cursor-pointer"
+                                      autoFocus
+                                    >
+                                      {AKHLAQ_OPTIONS.map(opt => (
+                                        <option key={opt.value} value={opt.value}>
+                                          {opt.label} ({opt.latin})
+                                        </option>
+                                      ))}
+                                    </select>
+                                  ) : (
+                                    <input 
+                                      type="number"
+                                      step="0.5"
+                                      min="0"
+                                      max="10"
+                                      disabled={isUpdating}
+                                      value={editingRow.value}
+                                      onChange={(e) => setEditingRow({ ...editingRow, value: e.target.value })}
+                                      className="w-14 text-center font-bold text-base py-1 px-1 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500"
+                                      autoFocus
+                                    />
+                                  )}
                                   <button 
                                     disabled={isUpdating}
                                     onClick={() => handleUpdate(detail.id)}
@@ -766,24 +810,44 @@ export default function RecapTab() {
                                 </div>
                               ) : (
                                 <div className="flex items-center gap-2">
-                                  <div className={cn(
-                                    "font-bold text-sm px-3 py-1.5 bg-white rounded-lg shadow-sm border border-slate-100 text-center",
-                                    selectedKategori === 'Muhafadzoh' ? "text-blue-700" : (detail.nilai < 0 ? "text-amber-700 bg-amber-50 border-amber-100 italic" : "text-blue-700 text-base")
-                                  )}>
-                                     {(() => {
-                                      if (selectedKategori === 'Muhafadzoh') {
-                                        const p = parseMuhafadzoh(detail);
-                                        const isNum = typeof p.nadzom === 'number' || (!isNaN(p.nadzom) && String(p.nadzom).trim() !== '');
-                                        return (
-                                          <div className="flex items-center gap-2">
-                                            <span className="text-base font-bold">{p.nadzom}{isNum ? ' Bait' : ''}</span>
-                                            {p.bayan && <span className="bg-blue-100 text-blue-800 text-xs px-2 py-0.5 rounded-full">{p.bayan}</span>}
-                                          </div>
-                                        );
-                                      }
-                                      return detail.nilai < 0 ? (detail.catatan || 'Gak Masuk') : detail.nilai;
-                                    })()}
-                                  </div>
+                                  {(() => {
+                                    const normalizedCatatan = normalizeAkhlaqValue(detail.catatan);
+                                    const isAkhlaqVal = isAkhlaqMapel(detail.mata_pelajaran) && isAkhlaqPredicate(normalizedCatatan);
+                                    const akhlaqBadgeClass =
+                                      normalizedCatatan === 'جيد'
+                                        ? 'text-emerald-700 bg-emerald-50 border-emerald-200 text-base'
+                                        : normalizedCatatan === 'متوسط'
+                                        ? 'text-amber-700 bg-amber-50 border-amber-200 text-base'
+                                        : 'text-rose-700 bg-rose-50 border-rose-200 text-base';
+
+                                    return (
+                                      <div className={cn(
+                                        "font-bold text-sm px-3 py-1.5 bg-white rounded-lg shadow-sm border border-slate-100 text-center",
+                                        selectedKategori === 'Muhafadzoh'
+                                          ? "text-blue-700"
+                                          : isAkhlaqVal
+                                          ? akhlaqBadgeClass
+                                          : (detail.nilai < 0 ? "text-amber-700 bg-amber-50 border-amber-100 italic" : "text-blue-700 text-base")
+                                      )}>
+                                        {(() => {
+                                          if (selectedKategori === 'Muhafadzoh') {
+                                            const p = parseMuhafadzoh(detail);
+                                            const isNum = typeof p.nadzom === 'number' || (!isNaN(p.nadzom) && String(p.nadzom).trim() !== '');
+                                            return (
+                                              <div className="flex items-center gap-2">
+                                                <span className="text-base font-bold">{p.nadzom}{isNum ? ' Bait' : ''}</span>
+                                                {p.bayan && <span className="bg-blue-100 text-blue-800 text-xs px-2 py-0.5 rounded-full">{p.bayan}</span>}
+                                              </div>
+                                            );
+                                          }
+                                          if (isAkhlaqVal) {
+                                            return <span dir="rtl" className="font-black tracking-wide">{normalizedCatatan}</span>;
+                                          }
+                                          return detail.nilai < 0 ? (detail.catatan || 'Gak Masuk') : detail.nilai;
+                                        })()}
+                                      </div>
+                                    );
+                                  })()}
                                   <button 
                                     onClick={(e) => { e.stopPropagation(); startEdit(detail); }}
                                     className="p-2 text-slate-400 hover:text-blue-500 hover:bg-white rounded-lg transition-colors border border-transparent hover:border-slate-100"

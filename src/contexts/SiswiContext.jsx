@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useMemo, useRef } from 'react';
 import { supabase } from '../lib/supabase';
+import { AKHLAQ_MAPEL, isAkhlaqMapel } from '../lib/akhlaq';
 
 const SiswiContext = createContext();
 
@@ -35,10 +36,14 @@ export function SiswiProvider({ children }) {
       .order('id', { ascending: true });
 
     if (!error && data) {
-      setMapels(data.map(d => d.nama_mapel));
+      const list = data.map(d => d.nama_mapel);
+      if (!list.some(isAkhlaqMapel)) {
+        list.push(AKHLAQ_MAPEL);
+      }
+      setMapels(list);
     } else {
-      // Kosong — tidak ada fallback default. Admin harus isi manual.
-      setMapels([]);
+      // Tetap sediakan Akhlaq meskipun mapel lain belum diisi
+      setMapels([AKHLAQ_MAPEL]);
     }
     setLoadingMapels(false);
   };

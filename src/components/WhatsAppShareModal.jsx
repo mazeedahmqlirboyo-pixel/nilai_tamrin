@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { X, Copy, Check, Send, MessageCircle, CheckCircle, Clock, XCircle, Sparkles } from 'lucide-react';
+import { isAkhlaqMapel } from '../lib/akhlaq';
 
 export default function WhatsAppShareModal({
   isOpen,
@@ -47,7 +48,7 @@ export default function WhatsAppShareModal({
         map[item.nis] = { details: [], total: 0, validCount: 0 };
       }
       map[item.nis].details.push(item);
-      if (item.nilai >= 0) {
+      if (item.nilai >= 0 && !isAkhlaqMapel(item.mata_pelajaran)) {
         map[item.nis].total += Number(item.nilai);
         map[item.nis].validCount += 1;
       }

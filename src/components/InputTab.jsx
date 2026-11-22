@@ -7,6 +7,7 @@ import { useSiswi } from '../contexts/SiswiContext';
 import NilaiGrid from './NilaiGrid';
 import PremiumSelect from './PremiumSelect';
 import { TAHUN_AJARANS } from '../lib/years';
+import { isAkhlaqMapel, normalizeAkhlaqValue } from '../lib/akhlaq';
 function cn(...inputs) {
   return twMerge(clsx(inputs));
 }
@@ -180,6 +181,7 @@ export default function InputTab() {
         error = err;
       }
     } else {
+      const isAkhlaq = isAkhlaqMapel(mapel);
       const res = await supabase
         .from('nilai_tamrin')
         .upsert({
@@ -189,8 +191,10 @@ export default function InputTab() {
           periode: periode,
           tahun_ajaran: globalTahunAjaran,
           kategori: 'Tamrin',
-          nilai: isAbsent ? -1 : nilai,
-          catatan: isAbsent ? (catatan ? catatan.trim() : null) : null
+          nilai: (isAbsent || isAkhlaq) ? -1 : nilai,
+          catatan: isAbsent
+            ? (catatan ? catatan.trim() : null)
+            : (isAkhlaq ? normalizeAkhlaqValue(nilai) : null)
         }, {
           onConflict: 'nis, mata_pelajaran, periode, tahun_ajaran, kategori'
         });
@@ -343,7 +347,12 @@ export default function InputTab() {
             <div className={cn("transition-opacity", !selectedNis && "opacity-50 pointer-events-none")}>
               <PremiumSelect
                 value={mapel}
-                onChange={setMapel}
+                onChange={(newMapel) => {
+                  if (isAkhlaqMapel(newMapel) !== isAkhlaqMapel(mapel)) {
+                    setNilai(null);
+                  }
+                  setMapel(newMapel);
+                }}
                 options={mapels.map(m => ({
                   label: m,
                   value: m,
@@ -428,7 +437,12 @@ export default function InputTab() {
 
         {/* Right Column - Nilai (Step 3 + Action) */}
         <div className="md:col-span-7 space-y-4">
-          <NilaiGrid nilai={nilai} setNilai={setNilai} disabled={!selectedNis || isAbsent || (!mapel && catatan !== 'BOYONG')} />
+          <NilaiGrid
+            nilai={nilai}
+            setNilai={setNilai}
+            isAkhlaq={isAkhlaqMapel(mapel)}
+            disabled={!selectedNis || isAbsent || (!mapel && catatan !== 'BOYONG')}
+          />
 
           {/* Action Area */}
           <div className="pt-2 pb-6">

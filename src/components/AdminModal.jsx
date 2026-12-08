@@ -37,7 +37,8 @@ export default function AdminModal({ showAdminModal, closeAdminModal, fetchData,
   // State for Managing Dynamic Mapels
   const [newMapelName, setNewMapelName] = useState('');
 
-  // States for Copy & Paste Nilai (Qobla Maulud -> Ba'da Maulud per Kelas/Bagian)
+  // States for Copy & Paste Nilai (Antar Periode per Kelas/Bagian)
+  const [copyDirection, setCopyDirection] = useState('QOBLA_TO_BADA');
   const [copyMapel, setCopyMapel] = useState("Imla'");
   const [copyKategori, setCopyKategori] = useState('Tamrin');
   const [selectedCopyBagians, setSelectedCopyBagians] = useState([]);
@@ -96,6 +97,7 @@ export default function AdminModal({ showAdminModal, closeAdminModal, fetchData,
     setDelTargetKategori('SEMUA');
     setNewMapelName('');
     setSiswiSearchQuery('');
+    setCopyDirection('QOBLA_TO_BADA');
     setSelectedCopyBagians([]);
     // Previously the admin modal signed the user out on close, which caused unexpected logouts.
     // This behavior is removed to keep the session active after closing the admin panel.
@@ -660,7 +662,10 @@ export default function AdminModal({ showAdminModal, closeAdminModal, fetchData,
     );
   };
 
-  const handleCopyQoblaToBada = async () => {
+  const sourcePeriode = copyDirection === 'QOBLA_TO_BADA' ? 'Qobla Maulud' : "Ba'da Maulud";
+  const targetPeriode = copyDirection === 'QOBLA_TO_BADA' ? "Ba'da Maulud" : 'Qobla Maulud';
+
+  const handleCopyBetweenPeriodes = async () => {
     if (!copyMapel) {
       setAdminError('Pilih mata pelajaran yang ingin disalin terlebih dahulu!');
       return;
@@ -681,7 +686,7 @@ export default function AdminModal({ showAdminModal, closeAdminModal, fetchData,
     const kategoriLabel = copyKategori === 'SEMUA' ? 'Tamrin & Ujian' : copyKategori;
     const confirmRes = await window.Swal.fire({
       title: 'Salin & Paste Nilai?',
-      html: `Salin nilai <b>${copyMapel}</b> (${kategoriLabel}) dari <b>Qobla Maulud</b> dan paste ke <b>Ba'da Maulud</b> (${globalTahunAjaran})?<br/><br/><b>Kelas Terpilih (${selectedCopyBagians.length}):</b><br/>${selectedCopyBagians.join(', ')}`,
+      html: `Salin nilai <b>${copyMapel}</b> (${kategoriLabel}) dari <b>${sourcePeriode}</b> dan paste ke <b>${targetPeriode}</b> (${globalTahunAjaran})?<br/><br/><b>Kelas Terpilih (${selectedCopyBagians.length}):</b><br/>${selectedCopyBagians.join(', ')}`,
       icon: 'question',
       showCancelButton: true,
       confirmButtonColor: '#2563eb',
@@ -705,7 +710,7 @@ export default function AdminModal({ showAdminModal, closeAdminModal, fetchData,
           .from('nilai_tamrin')
           .select('*')
           .eq('tahun_ajaran', globalTahunAjaran)
-          .eq('periode', 'Qobla Maulud')
+          .eq('periode', sourcePeriode)
           .eq('mata_pelajaran', copyMapel)
           .in('nis', chunk);
 
@@ -724,7 +729,7 @@ export default function AdminModal({ showAdminModal, closeAdminModal, fetchData,
 
       if (sourceRows.length === 0) {
         throw new Error(
-          `Belum ada data nilai "${copyMapel}" (${kategoriLabel}) di periode Qobla Maulud untuk kelas: ${selectedCopyBagians.join(', ')}.`
+          `Belum ada data nilai "${copyMapel}" (${kategoriLabel}) di periode ${sourcePeriode} untuk kelas: ${selectedCopyBagians.join(', ')}.`
         );
       }
 
@@ -732,7 +737,7 @@ export default function AdminModal({ showAdminModal, closeAdminModal, fetchData,
         nis: row.nis,
         nama_siswi: row.nama_siswi,
         mata_pelajaran: row.mata_pelajaran,
-        periode: "Ba'da Maulud",
+        periode: targetPeriode,
         tahun_ajaran: row.tahun_ajaran,
         kategori: row.kategori,
         nilai: row.nilai,
@@ -744,20 +749,20 @@ export default function AdminModal({ showAdminModal, closeAdminModal, fetchData,
         .from('nilai_tamrin')
         .upsert(upsertPayload, { onConflict: 'nis, mata_pelajaran, periode, tahun_ajaran, kategori' });
 
-      if (upsertErr) throw new Error('Gagal paste nilai ke Ba\'da Maulud: ' + upsertErr.message);
+      if (upsertErr) throw new Error(`Gagal paste nilai ke ${targetPeriode}: ${upsertErr.message}`);
 
-      // Pastikan mapel tersebut juga terdaftar di mata_pelajaran Ba'da Maulud
+      // Pastikan mapel tersebut juga terdaftar di mata_pelajaran periode tujuan
       if (!isAkhlaqMapel(copyMapel)) {
         await supabase.from('mata_pelajaran').insert({
           tahun_ajaran: globalTahunAjaran,
-          periode: "Ba'da Maulud",
+          periode: targetPeriode,
           nama_mapel: copyMapel
         });
       }
 
       window.Swal.fire(
         'Berhasil Disalin!',
-        `${upsertPayload.length} nilai "${copyMapel}" dari Qobla Maulud berhasil di-paste ke Ba'da Maulud untuk kelas: ${selectedCopyBagians.join(', ')}.`,
+        `${upsertPayload.length} nilai "${copyMapel}" dari ${sourcePeriode} berhasil di-paste ke ${targetPeriode} untuk kelas: ${selectedCopyBagians.join(', ')}.`,
         'success'
       );
 
@@ -861,7 +866,7 @@ export default function AdminModal({ showAdminModal, closeAdminModal, fetchData,
               </button>
             </div>
 
-            {/* Salin & Paste Nilai Qobla Maulud -> Ba'da Maulud per Kelas */}
+            {/* Salin & Paste Nilai Antar Periode per Kelas */}
             <div className="bg-indigo-50/70 rounded-2xl p-4 border border-indigo-200 relative overflow-hidden shadow-sm">
               {adminLoading && (
                 <div className="absolute inset-0 bg-white/80 flex items-center justify-center backdrop-blur-[1px] z-10">
@@ -873,12 +878,43 @@ export default function AdminModal({ showAdminModal, closeAdminModal, fetchData,
                   <Copy className="w-3.5 h-3.5" />
                 </div>
                 <div className="text-left">
-                  <h4 className="font-bold text-slate-800 text-sm leading-tight">Salin Nilai Qobla → Ba'da Maulud</h4>
-                  <p className="text-[10px] text-slate-500">Pilih pelajaran (misal Imla') & pilih kelas yang akan di-paste</p>
+                  <h4 className="font-bold text-slate-800 text-sm leading-tight">
+                    Salin Nilai {copyDirection === 'QOBLA_TO_BADA' ? "Qobla → Ba'da" : "Ba'da → Qobla"} Maulud
+                  </h4>
+                  <p className="text-[10px] text-slate-500">Pilih arah salin, pelajaran (misal Imla') & kelas yang di-paste</p>
                 </div>
               </div>
 
               <div className="space-y-2.5 mt-3 text-left">
+                {/* Pilih Arah Salin Periode */}
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Arah Salin & Paste</label>
+                  <div className="grid grid-cols-2 gap-1.5 bg-white p-1 rounded-xl border border-indigo-200">
+                    <button
+                      type="button"
+                      onClick={() => setCopyDirection('QOBLA_TO_BADA')}
+                      className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition-all ${
+                        copyDirection === 'QOBLA_TO_BADA'
+                          ? 'bg-indigo-600 text-white shadow-sm'
+                          : 'text-slate-600 hover:bg-indigo-50'
+                      }`}
+                    >
+                      Qobla → Ba'da
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCopyDirection('BADA_TO_QOBLA')}
+                      className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition-all ${
+                        copyDirection === 'BADA_TO_QOBLA'
+                          ? 'bg-indigo-600 text-white shadow-sm'
+                          : 'text-slate-600 hover:bg-indigo-50'
+                      }`}
+                    >
+                      Ba'da → Qobla
+                    </button>
+                  </div>
+                </div>
+
                 {/* Pilih Pelajaran & Kategori */}
                 <div className="grid grid-cols-2 gap-2">
                   <div>
@@ -964,11 +1000,11 @@ export default function AdminModal({ showAdminModal, closeAdminModal, fetchData,
                 <button
                   type="button"
                   disabled={adminLoading || selectedCopyBagians.length === 0}
-                  onClick={handleCopyQoblaToBada}
+                  onClick={handleCopyBetweenPeriodes}
                   className="w-full bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 disabled:opacity-50 text-white font-bold text-xs py-2.5 px-4 rounded-xl shadow-md shadow-indigo-600/20 transition flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Copy className="w-3.5 h-3.5" />
-                  Salin & Paste ke Ba'da Maulud ({selectedCopyBagians.length} Kelas)
+                  Salin & Paste ke {targetPeriode} ({selectedCopyBagians.length} Kelas)
                 </button>
               </div>
             </div>

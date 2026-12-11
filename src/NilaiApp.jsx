@@ -375,7 +375,9 @@ function NilaiAppContent() {
           item.mata_pelajaran === mapel || (isAkhlaq && isAkhlaqMapel(item.mata_pelajaran))
         );
         if (!g) return '';
-        return g.nilai < 0 ? (g.catatan || '') : g.nilai;
+        return g.nilai < 0
+          ? (isAkhlaq ? normalizeAkhlaqValue(g.catatan || '') : (g.catatan || ''))
+          : g.nilai;
       }),
       localPeriode,
       localTahunAjaran,

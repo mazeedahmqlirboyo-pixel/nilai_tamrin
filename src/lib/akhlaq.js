@@ -14,8 +14,8 @@ export const AKHLAQ_OPTIONS = [
     meaning: 'Cukup',
   },
   {
-    value: 'رضيء',
-    label: 'رضيء',
+    value: 'رديء',
+    label: 'رديء',
     latin: "Rodi'",
     meaning: 'Kurang',
   },
@@ -37,12 +37,12 @@ export function isAkhlaqMapel(mapelName) {
 export function isAkhlaqPredicate(val) {
   if (!val) return false;
   const trimmed = String(val).trim();
-  return ['جيد', 'متوسط', 'رضيء', 'رديء'].includes(trimmed);
+  return ['جيد', 'متوسط', 'رديء', 'رديئ', 'رضيء', 'رضيئ'].includes(trimmed);
 }
 
 /**
  * Menormalkan input predikat Akhlaq (dari input maupun Excel, baik Arab maupun Latin)
- * menjadi 'جيد', 'متوسط', atau 'رضيء'.
+ * menjadi 'جيد', 'متوسط', atau 'رديء'.
  */
 export function normalizeAkhlaqValue(rawVal) {
   if (rawVal === undefined || rawVal === null) return '';
@@ -63,14 +63,16 @@ export function normalizeAkhlaqValue(rawVal) {
     return 'متوسط';
   }
   if (
-    str === 'رضيء' ||
     str === 'رديء' ||
+    str === 'رديئ' ||
+    str === 'رضيء' ||
+    str === 'رضيئ' ||
     lower === 'rodi' ||
     lower === "rodi'" ||
     lower === 'radi' ||
     lower === 'kurang'
   ) {
-    return 'رضيء';
+    return 'رديء';
   }
 
   return str;

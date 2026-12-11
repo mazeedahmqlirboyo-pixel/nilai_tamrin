@@ -386,7 +386,10 @@ export default function RecapTab() {
          nilaiByNis[item.nis][item.mata_pelajaran] = p.nadzom;
          nilaiByNis[item.nis]['BAYAN'] = p.bayan;
       } else {
-         nilaiByNis[item.nis][item.mata_pelajaran] = item.nilai < 0 ? (item.catatan || 'Tidak Hadir') : item.nilai;
+         nilaiByNis[item.nis][item.mata_pelajaran] =
+           item.nilai < 0
+             ? (isAkhlaqMapel(item.mata_pelajaran) ? normalizeAkhlaqValue(item.catatan) : (item.catatan || 'Tidak Hadir'))
+             : item.nilai;
       }
       if (item.nilai >= 0 && !isAkhlaqMapel(item.mata_pelajaran)) {
         totalByNis[item.nis].total += Number(item.nilai);
